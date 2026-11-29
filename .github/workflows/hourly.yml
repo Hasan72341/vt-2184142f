@@ -50,7 +50,7 @@ jobs:
 
       - name: Install database client
         continue-on-error: true
-        run: python3 -m pip install -q --disable-pip-version-check 'psycopg[binary]==3.2.3'
+        run: python3 -m pip install -q --disable-pip-version-check 'psycopg[binary]==3.2.10'
 
       - name: Run
         id: run
