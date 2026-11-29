@@ -4,9 +4,15 @@ on:
   schedule:
     - cron: '0 * * * *'
   workflow_dispatch:
+    inputs:
+      immediate:
+        description: Start without waiting for the hourly slot
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: hourly
@@ -15,7 +21,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 58
+    timeout-minutes: 90
     steps:
       - name: Fetch source
         uses: actions/checkout@v4
@@ -32,6 +38,15 @@ jobs:
           ssh-key: ${{ secrets.STATE_KEY }}
           ref: state
           path: state
+
+      - name: Wait for the hourly slot
+        if: github.event_name == 'workflow_dispatch' && !inputs.immediate
+        run: |
+          last=$(jq -r '.last.started_at // empty' state/run.json)
+          wait=0
+          if [ -n "$last" ]; then wait=$(( $(date -d "$last" +%s) + 3540 - $(date +%s) )); fi
+          [ "$wait" -gt 1800 ] && wait=1800
+          [ "$wait" -gt 0 ] && { echo "waiting ${wait}s"; sleep "$wait"; } || echo "no wait"
 
       - name: Run
         id: run
@@ -65,6 +80,12 @@ jobs:
           git commit -q -m "State update $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q origin HEAD:state
           echo "state committed"
+
+      - name: Schedule next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run hourly.yml -R "$GITHUB_REPOSITORY" --ref main && echo "next run queued"
 
       - name: Result
         if: steps.run.outputs.status != '0'
