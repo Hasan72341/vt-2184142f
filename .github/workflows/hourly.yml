@@ -38,15 +38,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GOOGLE_OAUTH: ${{ secrets.GOOGLE_OAUTH }}
+          ARCHIVE_KEY: ${{ secrets.ARCHIVE_KEY }}
         run: |
           umask 077
           printf '%s' "$GOOGLE_OAUTH" > "$RUNNER_TEMP/google.json"
+          printf '%s\n' "$ARCHIVE_KEY" > "$RUNNER_TEMP/archive_key"
+          curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/known_hosts"
+          export ARCHIVE_SSH_KEY_FILE="$RUNNER_TEMP/archive_key" ARCHIVE_KNOWN_HOSTS="$RUNNER_TEMP/known_hosts"
           status=0
           (cd src && GOOGLE_CREDENTIALS_FILE="$RUNNER_TEMP/google.json" python3 -m scripts.contention_watch.hourly run \
               --state-dir ../state --minutes 45 --discover-minutes 15 \
               --sheets-config deploy/gha/sheets.json --require-sheet) \
             > "$RUNNER_TEMP/summary.log" 2> state/last-error.log || status=$?
-          rm -f "$RUNNER_TEMP/google.json"
+          rm -f "$RUNNER_TEMP/google.json" "$RUNNER_TEMP/archive_key"
           tail -n 1 "$RUNNER_TEMP/summary.log"
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
