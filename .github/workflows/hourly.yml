@@ -1,0 +1,69 @@
+name: hourly
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hourly
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    steps:
+      - name: Fetch source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.SOURCE_REPO }}
+          ssh-key: ${{ secrets.STATE_KEY }}
+          path: src
+          persist-credentials: false
+
+      - name: Fetch state
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.SOURCE_REPO }}
+          ssh-key: ${{ secrets.STATE_KEY }}
+          ref: state
+          path: state
+
+      - name: Run
+        id: run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GOOGLE_OAUTH: ${{ secrets.GOOGLE_OAUTH }}
+        run: |
+          umask 077
+          printf '%s' "$GOOGLE_OAUTH" > "$RUNNER_TEMP/google.json"
+          status=0
+          (cd src && GOOGLE_CREDENTIALS_FILE="$RUNNER_TEMP/google.json" python3 -m scripts.contention_watch.hourly run \
+              --state-dir ../state --minutes 45 --discover-minutes 15 \
+              --sheets-config deploy/gha/sheets.json --require-sheet) \
+            > "$RUNNER_TEMP/summary.log" 2> state/last-error.log || status=$?
+          rm -f "$RUNNER_TEMP/google.json"
+          tail -n 1 "$RUNNER_TEMP/summary.log"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Save state
+        if: always()
+        working-directory: state
+        run: |
+          git config user.name hasan72341
+          git config user.email hasan72341@users.noreply.github.com
+          git add -A
+          if git diff --cached --quiet; then echo "no state changes"; exit 0; fi
+          git commit -q -m "State update $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q origin HEAD:state
+          echo "state committed"
+
+      - name: Result
+        if: steps.run.outputs.status != '0'
+        run: |
+          echo "run failed; details are on the private state branch"
+          exit 1
